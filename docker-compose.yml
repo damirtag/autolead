@@ -1,0 +1,165 @@
+services:
+
+  # ── EspoCRM stack ──────────────────────────────────────────────────────────
+
+  espocrm-db:
+    image: mariadb:latest
+    container_name: espocrm-db
+    restart: unless-stopped
+    environment:
+      MARIADB_ROOT_PASSWORD: root_password
+      MARIADB_DATABASE: espocrm
+      MARIADB_USER: espocrm
+      MARIADB_PASSWORD: database_password
+    volumes:
+      - espocrm-db:/var/lib/mysql
+    networks:
+      - app-net
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 20s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  espocrm:
+    image: espocrm/espocrm
+    container_name: espocrm
+    restart: unless-stopped
+    environment:
+      ESPOCRM_DATABASE_PLATFORM: Mysql
+      ESPOCRM_DATABASE_HOST: espocrm-db
+      ESPOCRM_DATABASE_USER: espocrm
+      ESPOCRM_DATABASE_PASSWORD: database_password
+      ESPOCRM_ADMIN_USERNAME: admin
+      ESPOCRM_ADMIN_PASSWORD: password
+      ESPOCRM_SITE_URL: "http://localhost:8080"
+    volumes:
+      - espocrm:/var/www/html
+    networks:
+      - app-net
+    depends_on:
+      espocrm-db:
+        condition: service_healthy
+    ports:
+      - "8080:80"
+    # PHP responds with 401 JSON once fully installed; Apache-only (pre-install) returns empty 403.
+    healthcheck:
+      test: ["CMD-SHELL", "[ $(curl -s -o /dev/null -w '%{http_code}' http://localhost/api/v1/Lead) = 401 ]"]
+      interval: 20s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+
+  espocrm-daemon:
+    image: espocrm/espocrm
+    container_name: espocrm-daemon
+    restart: unless-stopped
+    volumes:
+      - espocrm:/var/www/html
+    networks:
+      - app-net
+    depends_on:
+      - espocrm
+    entrypoint: docker-daemon.sh
+
+  espocrm-websocket:
+    image: espocrm/espocrm
+    container_name: espocrm-websocket
+    restart: unless-stopped
+    environment:
+      ESPOCRM_CONFIG_USE_WEB_SOCKET: "true"
+      ESPOCRM_CONFIG_WEB_SOCKET_URL: "ws://localhost:8081"
+      ESPOCRM_CONFIG_WEB_SOCKET_ZERO_M_Q_SUBSCRIBER_DSN: "tcp://*:7777"
+      ESPOCRM_CONFIG_WEB_SOCKET_ZERO_M_Q_SUBMISSION_DSN: "tcp://espocrm-websocket:7777"
+    volumes:
+      - espocrm:/var/www/html
+    networks:
+      - app-net
+    depends_on:
+      - espocrm
+    entrypoint: docker-websocket.sh
+    ports:
+      - "8081:8080"
+
+  # ── Evolution API stack ────────────────────────────────────────────────────
+
+  evolution-postgres:
+    image: postgres:16-alpine
+    container_name: evolution-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: evolution_api
+      POSTGRES_USER: evolution
+      POSTGRES_PASSWORD: evolution_password
+    volumes:
+      - evolution-postgres:/var/lib/postgresql/data
+    networks:
+      - app-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U evolution -d evolution_api"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+
+  evolution-redis:
+    image: redis:7-alpine
+    container_name: evolution-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    networks:
+      - app-net
+
+  evolution-api:
+    image: evoapicloud/evolution-api:latest
+    container_name: evolution-api
+    restart: unless-stopped
+    ports:
+      - "8082:8080"
+    env_file:
+      - .env.evolution
+    volumes:
+      - evolution-instances:/evolution/instances
+    networks:
+      - app-net
+    depends_on:
+      evolution-postgres:
+        condition: service_healthy
+      evolution-redis:
+        condition: service_started
+  # ── WhatsApp -> EspoCRM bridge ──────────────────────────────────────────────
+
+  lead-service:
+    build: ./lead-service
+    container_name: lead-service
+    restart: unless-stopped
+    ports:
+      - "9090:9090"
+    env_file:
+      - ./lead-service/.env
+    environment:
+      SERVER_PORT: "9090"
+      ESPO_URL: "http://espocrm"
+    networks:
+      - app-net
+    depends_on:
+      espocrm:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  app-net:
+    driver: bridge
+
+volumes:
+  espocrm:
+  espocrm-db:
+  evolution-postgres:
+  evolution-instances:
