@@ -37,6 +37,12 @@ cp lead-service/.env.example lead-service/.env
 docker compose up -d
 ```
 
+### or
+
+```bash
+make
+```
+
 EspoCRM auto-installs on first boot — takes ~2 minutes. The lead-service waits for it automatically.
 
 ### 2. Create an EspoCRM API Key
@@ -77,6 +83,27 @@ In the Evolution API dashboard (`http://localhost:8082`), set the webhook URL fo
 URL:    http://lead-service:9090/api/webhooks/whatsapp
 Header: X-Webhook-Secret: <same value as EVOLUTION_WEBHOOK_SECRET>
 Events: MESSAGES_UPSERT
+
+curl -X POST http://localhost:8082/webhook/set/{your-instance-name} \
+  -H "Content-Type: application/json" \
+  -H "apikey: {your-api-key}" \
+  -d '{
+    "webhook": {
+      "enabled": true,
+      "url": "http://lead-service:9090/api/webhooks/whatsapp",
+      "headers": {
+        "X-Webhook-Secret": "change-me"
+      },
+      "webhookByEvents": false,
+      "webhookBase64": false,
+      "events": [
+        "MESSAGES_UPSERT",
+        "MESSAGES_UPDATE",
+        "CONNECTION_UPDATE",
+        "SEND_MESSAGE"
+      ]
+    }
+  }'
 ```
 
 ---
